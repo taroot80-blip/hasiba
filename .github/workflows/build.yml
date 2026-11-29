@@ -2,20 +2,23 @@ name: build-apk
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -q Hasiba-vault.zip
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
       - run: gradle assembleRelease --no-daemon
-        working-directory: vault-calc
+      - run: cp app/build/outputs/apk/release/app-release.apk Hasiba.apk
       - uses: actions/upload-artifact@v4
-        with:
-          name: Hasiba-apk
-          path: vault-calc/app/build/outputs/apk/release/*.apk
+        with: { name: Hasiba-apk, path: Hasiba.apk }
+      - name: نشر رابط التنزيل
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest Hasiba.apk --title "الآلة الحاسبة" --notes "أحدث نسخة للتجربة"
