@@ -1,12 +1,14 @@
 package com.almaateeq.hasiba
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.drawable.GradientDrawable
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Bundle
@@ -17,6 +19,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.text.InputType
 import android.util.LruCache
+import android.view.DragEvent
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -98,6 +101,7 @@ class VaultActivity : Activity() {
     private fun loadApps() {
         io.execute {
             val all = AppRepo.load(this).filter { it.component.packageName != packageName }
+            store.absorbNew(this, all)
             main.post { if (!isFinishing) { apps = all; if (tab == 0) appsTab() } }
         }
     }
@@ -106,55 +110,112 @@ class VaultActivity : Activity() {
         content.removeAllViews()
         val hidden = store.hidden
         val inVault = apps.filter { it.key in hidden }
-        val grid = GridView(this).apply {
-            numColumns = 4; verticalSpacing = Ui.dp(context, 10f); horizontalSpacing = Ui.dp(context, 10f)
-            selector = android.graphics.drawable.ColorDrawable(0); clipToPadding = false
+        val onPhone = apps.filter { it.key !in hidden }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        // الحاضنة: مربع يتلقى الأيقونات المسحوبة إليه
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = Ui.dp(context, 10f); setPadding(p, p, p, p)
+            background = incubatorBg(false)
         }
-        val addIcon = android.graphics.drawable.ShapeDrawable().apply { paint.color = 0 }
-        grid.adapter = SimpleAdapter(inVault.size + 1) { pos ->
-            if (pos == inVault.size) Ui.tile(this, null, "أضف تطبيقًا").apply {
-                (getChildAt(0) as ImageView).setImageResource(android.R.drawable.ic_input_add)
-                (getChildAt(0) as ImageView).setColorFilter(Ui.GOLD)
-                background = Ui.round(0x1FF2B632, 18f, context, 0x88F2B632.toInt())
-            } else Ui.tile(this, inVault[pos].icon, inVault[pos].label)
+        box.addView(Ui.text(this, "الحاضنة", 18f, Ui.GOLD, true).apply { gravity = Gravity.CENTER })
+        box.addView(Ui.text(this, if (inVault.isEmpty()) "اسحب أيقونة أي تطبيق من الأسفل وأفلتها هنا ليختفي من الهاتف"
+            else "اضغط للتشغيل، أو اسحب الأيقونة إلى الأسفل لتعيدها إلى الهاتف", 13f, Ui.MUTED).apply {
+            gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 2f), 0, Ui.dp(context, 8f))
+        })
+        val vaultGrid = appGrid(inVault, fromVault = true)
+        box.addView(vaultGrid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        val catching = store.catchSince != 0L && System.currentTimeMillis() - store.catchSince < 3600_000L
+        box.addView(Ui.button(this, if (catching) "التثبيت داخل الحاضنة مفعّل: افتح Google Play" else "ثبّت تطبيقًا من Google Play داخل الحاضنة",
+            primary = !catching) { installIntoVault() }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            topMargin = Ui.dp(this@VaultActivity, 8f) })
+        box.setOnDragListener(dropListener(intoVault = true, target = box))
+        col.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+
+        // تطبيقات الهاتف الظاهرة
+        val phone = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = Ui.dp(context, 10f); setPadding(p, p, p, p)
+            background = Ui.round(Ui.CARD, 22f, context, 0x22F2B632)
         }
-        grid.setOnItemClickListener { _, _, pos, _ ->
-            if (pos == inVault.size) pickApps() else inVault[pos].launch(this)
-        }
-        grid.setOnItemLongClickListener { _, _, pos, _ ->
-            if (pos < inVault.size) {
-                val a = inVault[pos]
-                Ui.dialog(this).setTitle(a.label).setItems(arrayOf("أعِده إلى الشاشة الرئيسية")) { _, _ ->
-                    store.unhide(a.key); appsTab()
-                }.show()
-            }
-            true
-        }
-        Ui.gridEntrance(grid)
-        if (inVault.isEmpty()) {
-            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            box.addView(Ui.text(this, "الخزنة فارغة. اضغط «أضف تطبيقًا» واختر ما تريد إخفاءه؛ فلا تظهر أيقونته بعد ذلك إلا هنا.", 15f, Ui.MUTED)
-                .apply { setPadding(0, 0, 0, Ui.dp(context, 12f)) })
-            box.addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            content.addView(box)
-        } else content.addView(grid)
+        phone.addView(Ui.text(this, "تطبيقات الهاتف: اضغط مطولًا على الأيقونة واسحبها إلى الحاضنة", 13f, Ui.MUTED)
+            .apply { setPadding(0, 0, 0, Ui.dp(context, 8f)) })
+        phone.addView(appGrid(onPhone, fromVault = false), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        phone.setOnDragListener(dropListener(intoVault = false, target = phone))
+        col.addView(phone, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = Ui.dp(this@VaultActivity, 12f) })
+
+        content.addView(col)
     }
 
-    private fun pickApps() {
-        val hidden = store.hidden
-        val candidates = apps.filter { it.key !in hidden }
-        if (candidates.isEmpty()) { Toast.makeText(this, "لا تطبيقات أخرى لإخفائها", Toast.LENGTH_SHORT).show(); return }
-        val checked = BooleanArray(candidates.size)
-        Ui.dialog(this).setTitle("اختر التطبيقات التي تُخفى في الخزنة")
-            .setMultiChoiceItems(candidates.map { it.label }.toTypedArray(), checked) { _, w, c -> checked[w] = c }
-            .setPositiveButton("أخفِ المختار") { _, _ ->
-                val chosen = candidates.filterIndexed { i, _ -> checked[i] }
-                if (chosen.isEmpty()) return@setPositiveButton
-                store.hidden = store.hidden + chosen.map { it.key }
-                appsTab()
-                if (!isDefaultHome(this)) askDefaultHome()
+    private fun installIntoVault() {
+        val play = packageManager.getLaunchIntentForPackage("com.android.vending")
+        if (play == null) { toast("متجر Google Play غير موجود على هذا الهاتف"); return }
+        if (store.catchSince == 0L || System.currentTimeMillis() - store.catchSince > 3600_000L) store.catchSince = System.currentTimeMillis()
+        Ui.dialog(this).setTitle("التثبيت داخل الحاضنة")
+            .setMessage("كل تطبيق تثبّته من Google Play خلال الساعة القادمة يدخل الحاضنة تلقائيًا، ولا تظهر أيقونته على شاشة الهاتف. بعد التثبيت ارجع إلى الحاسبة وافتح الخزنة لتجده هنا.")
+            .setPositiveButton("افتح Google Play") { _, _ -> startActivity(play.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .setNegativeButton("أوقف التثبيت داخلها") { _, _ -> store.catchSince = 0L; appsTab() }
+            .show()
+    }
+
+    private fun incubatorBg(active: Boolean) = GradientDrawable().apply {
+        setColor(if (active) 0x40F2B632 else 0x1AF2B632)
+        cornerRadius = Ui.dp(this@VaultActivity, 22f).toFloat()
+        setStroke(Ui.dp(this@VaultActivity, if (active) 3f else 2f), Ui.GOLD,
+            Ui.dp(this@VaultActivity, 10f).toFloat(), Ui.dp(this@VaultActivity, if (active) 0f else 6f).toFloat())
+    }
+
+    private fun appGrid(list: List<AppEntry>, fromVault: Boolean) = GridView(this).apply {
+        numColumns = 4; verticalSpacing = Ui.dp(context, 8f); horizontalSpacing = Ui.dp(context, 8f)
+        selector = android.graphics.drawable.ColorDrawable(0); isVerticalScrollBarEnabled = false
+        adapter = SimpleAdapter(list.size) { pos -> Ui.tile(this@VaultActivity, list[pos].icon, list[pos].label) }
+        setOnItemClickListener { _, _, pos, _ ->
+            if (fromVault) list[pos].launch(this@VaultActivity)
+            else toast("اضغط مطولًا واسحبها إلى الحاضنة")
+        }
+        setOnItemLongClickListener { _, v, pos, _ ->
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            val data = ClipData.newPlainText("app", list[pos].key)
+            v.startDragAndDrop(data, View.DragShadowBuilder(v), list[pos].key, 0)
+            v.animate().alpha(.35f).setDuration(120).start()
+            true
+        }
+        Ui.gridEntrance(this)
+    }
+
+    /** استقبال الأيقونة المسحوبة: إلى الحاضنة تُخفى، وإلى الهاتف تُعاد */
+    private fun dropListener(intoVault: Boolean, target: View) = View.OnDragListener { _, e ->
+        val key = e.localState as? String
+        when (e.action) {
+            DragEvent.ACTION_DRAG_STARTED -> key != null && ((key in store.hidden) != intoVault)
+            DragEvent.ACTION_DRAG_ENTERED -> {
+                if (intoVault) target.background = incubatorBg(true)
+                target.animate().scaleX(1.03f).scaleY(1.03f).setDuration(160).start(); true
             }
-            .setNegativeButton("إلغاء", null).show()
+            DragEvent.ACTION_DRAG_EXITED -> {
+                if (intoVault) target.background = incubatorBg(false)
+                target.animate().scaleX(1f).scaleY(1f).setDuration(160).start(); true
+            }
+            DragEvent.ACTION_DROP -> {
+                if (key == null) false else {
+                    if (intoVault) store.hide(key) else store.unhide(key)
+                    target.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+                    toast(if (intoVault) "أُخفي في الحاضنة" else "أُعيد إلى الهاتف")
+                    main.post {
+                        appsTab()
+                        if (intoVault && !isDefaultHome(this)) askDefaultHome()
+                    }
+                    true
+                }
+            }
+            DragEvent.ACTION_DRAG_ENDED -> {
+                target.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
+                if (!e.result) main.post { if (tab == 0 && !isFinishing) appsTab() }
+                true
+            }
+            else -> true
+        }
     }
 
     private fun askDefaultHome() {

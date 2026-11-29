@@ -98,6 +98,7 @@ class HomeActivity : Activity() {
     private fun load() {
         io.execute {
             val list = AppRepo.load(this)
+            store.absorbNew(this, list)
             main.post { all = list; render(first); first = false }
         }
     }

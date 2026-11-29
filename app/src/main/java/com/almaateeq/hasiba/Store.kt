@@ -32,6 +32,25 @@ class Store(c: Context) {
         get() = HashSet(sp.getStringSet("hidden", emptySet()) ?: emptySet())
         set(v) { sp.edit().putStringSet("hidden", HashSet(v)).apply() }
 
+    /** وقت بدء «التثبيت داخل الحاضنة»: ما يُثبَّت بعده خلال ساعة يُخفى تلقائيًا */
+    var catchSince: Long
+        get() = sp.getLong("catch", 0L)
+        set(v) { sp.edit().putLong("catch", v).apply() }
+
+    fun absorbNew(c: Context, list: List<AppEntry>) {
+        val since = catchSince
+        if (since == 0L) return
+        if (System.currentTimeMillis() - since > 60 * 60 * 1000L) { catchSince = 0L; return }
+        val h = hidden.toMutableSet(); var changed = false
+        for (a in list) {
+            val pkg = a.component.packageName
+            if (pkg == c.packageName || a.key in h) continue
+            val t = try { c.packageManager.getPackageInfo(pkg, 0).firstInstallTime } catch (_: Exception) { 0L }
+            if (t >= since) { h += a.key; changed = true }
+        }
+        if (changed) hidden = h
+    }
+
     fun hide(key: String) { hidden = hidden + key }
     fun unhide(key: String) { hidden = hidden - key }
 }
