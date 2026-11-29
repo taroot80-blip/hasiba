@@ -51,13 +51,24 @@ class Store(c: Context) {
         if (changed) hidden = h
     }
 
+    /** رمز يثبت أن فتح الحاضنة المعزولة جاء من الحاسبة بعد الرمز السري */
+    val isoToken: String
+        get() = sp.getString("iso_token", null) ?: java.util.UUID.randomUUID().toString().also {
+            sp.edit().putString("iso_token", it).apply()
+        }
+
     fun hide(key: String) { hidden = hidden + key }
     fun unhide(key: String) { hidden = hidden - key }
 }
 
-class AppEntry(val label: String, val component: ComponentName, val icon: Drawable) {
+class AppEntry(val label: String, val component: ComponentName, val icon: Drawable, val isolated: Boolean = false) {
     val key: String get() = component.flattenToString()
     fun launch(c: Context) {
+        if (isolated) {
+            if (!ProfileMode.launch(c, component.packageName))
+                android.widget.Toast.makeText(c, "تعذّر تشغيله", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         c.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             .setComponent(component)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))

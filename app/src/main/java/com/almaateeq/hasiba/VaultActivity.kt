@@ -113,6 +113,22 @@ class VaultActivity : Activity() {
         val onPhone = apps.filter { it.key !in hidden }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
+        // المساحة المعزولة: الإخفاء التام
+        val iso = ProfileMode.existsFromParent(this)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = Ui.dp(context, 12f); setPadding(p, p, p, p)
+            background = Ui.round(Ui.CARD, 20f, context, 0x66F2B632)
+        }
+        card.addView(Ui.text(this, if (iso) "المساحة المعزولة جاهزة: ما فيها مجمّد ولا أثر له على الهاتف."
+            else "للإخفاء التام أنشئ المساحة المعزولة: ما تثبّته فيها لا تظهر له أيقونة على الهاتف أبدًا.", 14f, Ui.TEXT)
+            .apply { setPadding(0, 0, 0, Ui.dp(context, 8f)) })
+        card.addView(Ui.button(this, if (iso) "افتح الحاضنة المعزولة" else "أنشئ المساحة المعزولة") {
+            if (iso) startActivity(Intent(ProfileMode.OPEN).putExtra("token", store.isoToken)) else createIsolated()
+        })
+        Ui.popIn(card)
+        col.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = Ui.dp(this@VaultActivity, 12f) })
+
         // الحاضنة: مربع يتلقى الأيقونات المسحوبة إليه
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -146,6 +162,27 @@ class VaultActivity : Activity() {
         col.addView(phone, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = Ui.dp(this@VaultActivity, 12f) })
 
         content.addView(col)
+    }
+
+    private fun createIsolated() {
+        val dpm = ProfileMode.dpm(this)
+        if (!dpm.isProvisioningAllowed(android.app.admin.DevicePolicyManager.ACTION_PROVISION_MANAGED_PROFILE)) {
+            Ui.dialog(this).setTitle("تعذّر إنشاؤها")
+                .setMessage("الهاتف لا يسمح الآن بإنشاء مساحة معزولة. غالبًا توجد على الهاتف مساحة عمل أخرى (مثل «المساحة الخاصة» أو تطبيق نسخ التطبيقات). احذفها من الإعدادات ثم أعد المحاولة.")
+                .setPositiveButton("حسنًا", null).show(); return
+        }
+        Ui.dialog(this).setTitle("إنشاء المساحة المعزولة")
+            .setMessage("سيعرض الهاتف شاشات «ملف العمل»؛ وافق عليها حتى النهاية. ستُنشأ مساحة مستقلة تملكها الحاسبة، وكل تطبيق تثبّته فيها من Google Play يبقى مجمّدًا داخلها، ولا يُفك إلا لحظة تشغيله من الحاضنة.")
+            .setPositiveButton("ابدأ") { _, _ ->
+                val extras = android.os.PersistableBundle().apply { putString("token", store.isoToken) }
+                val i = Intent(android.app.admin.DevicePolicyManager.ACTION_PROVISION_MANAGED_PROFILE)
+                    .putExtra(android.app.admin.DevicePolicyManager.EXTRA_PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME, ProfileMode.admin(this))
+                    .putExtra(android.app.admin.DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras)
+                    .putExtra(android.app.admin.DevicePolicyManager.EXTRA_PROVISIONING_SKIP_ENCRYPTION, true)
+                busy = true
+                try { startActivityForResult(i, 9) } catch (e: Exception) { busy = false; toast("تعذّر بدء الإنشاء") }
+            }
+            .setNegativeButton("إلغاء", null).show()
     }
 
     private fun installIntoVault() {
@@ -296,6 +333,11 @@ class VaultActivity : Activity() {
     @Deprecated("Activity API")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
+        if (req == 9) {
+            toast(if (res == RESULT_OK) "أُنشئت المساحة المعزولة" else "لم تكتمل المساحة المعزولة")
+            if (tab == 0) main.postDelayed({ if (!isFinishing) appsTab() }, 1500)
+            return
+        }
         if (req != 7 || res != RESULT_OK || data == null) return
         val uris = mutableListOf<Uri>()
         data.clipData?.let { cd -> for (k in 0 until cd.itemCount) uris += cd.getItemAt(k).uri }
