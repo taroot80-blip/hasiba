@@ -12,8 +12,19 @@ android {
         versionCode = 3
         versionName = "1.2"
     }
+    // مفتاح الرفع إلى Google Play: يُقرأ من أسرار GitHub وقت بناء AAB فقط، ولا يُحفظ في المستودع.
+    signingConfigs {
+        if (System.getenv("UPLOAD_STORE") != null) {
+            create("upload") {
+                storeFile = file(System.getenv("UPLOAD_STORE"))
+                storePassword = System.getenv("UPLOAD_PASSWORD")
+                keyAlias = System.getenv("UPLOAD_ALIAS")
+                keyPassword = System.getenv("UPLOAD_PASSWORD")
+            }
+        }
+    }
     buildTypes {
-        release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("debug") }
+        release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName(if (System.getenv("UPLOAD_STORE") != null) "upload" else "debug") }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

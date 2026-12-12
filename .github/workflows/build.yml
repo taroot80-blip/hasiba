@@ -7,6 +7,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.KS_B64 != '' && 'yes' || 'no' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -15,6 +17,20 @@ jobs:
         with: { gradle-version: '8.7' }
       - run: gradle assembleRelease --no-daemon
       - run: cp app/build/outputs/apk/release/app-release.apk Hasiba.apk
+      - name: Build Play bundle (AAB) with the upload key
+        if: ${{ env.HAS_KEY == 'yes' }}
+        env:
+          KEY_B64: ${{ secrets.KS_B64 }}
+          UPLOAD_PASSWORD: ${{ secrets.KS_PASSWORD }}
+          UPLOAD_ALIAS: hasiba-upload
+        run: |
+          printf '%s' "$KEY_B64" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/upload.jks"
+          if ! keytool -list -keystore "$RUNNER_TEMP/upload.jks" -storepass:env UPLOAD_PASSWORD -alias "$UPLOAD_ALIAS" > /dev/null 2>&1; then
+            echo "::error::مفتاح الرفع لا يُقرأ: تحقق من نص المفتاح وكلمة السر"; rm -f "$RUNNER_TEMP/upload.jks"; exit 1
+          fi
+          UPLOAD_STORE="$RUNNER_TEMP/upload.jks" gradle bundleRelease --no-daemon
+          cp app/build/outputs/bundle/release/app-release.aab Hasiba.aab
+          rm -f "$RUNNER_TEMP/upload.jks"
       - uses: actions/upload-artifact@v4
         with: { name: Hasiba-apk, path: Hasiba.apk }
       - name: نشر رابط التنزيل
@@ -22,3 +38,4 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest Hasiba.apk --title "الآلة الحاسبة" --notes "أحدث نسخة للتجربة"
+          if [ -f Hasiba.aab ]; then gh release upload latest Hasiba.aab --clobber; fi
