@@ -23,6 +23,7 @@ class CalculatorActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        InAppUpdates.attach(this)
         store = Store(this)
         val root = FrameLayout(this)
         root.addView(GlowBackground(this, lasers = false))

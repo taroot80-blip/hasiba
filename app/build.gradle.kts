@@ -29,3 +29,8 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
+
+dependencies {
+    // تحديثات Google Play من داخل التطبيق (مرن وإجباري)
+    implementation("com.google.android.play:app-update:2.1.0")
+}
